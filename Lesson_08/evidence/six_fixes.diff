@@ -1,0 +1,183 @@
+--- a/accomp/midi_input.py
++++ b/accomp/midi_input.py
+@@ -8,28 +8,45 @@
+ 
+ 
+ def load_melody(path: str, request_id: str) -> Request:
++    """One note track, fixed 4/4 and at most one initial tempo (default 120)."""
+     mid = MidiFile(path)
++    if mid.type == 2 or mid.ticks_per_beat <= 0:
++        raise ValueError("Expected synchronous MIDI with positive PPQ")
++    tempo_seen = False
++    melody_track = None
+     scale = PPQ / mid.ticks_per_beat          # e.g. 480/960 = 0.5
+ 
+     bpm = 120.0                               # MIDI's default if no tempo message
+     raw_notes = []                            # (start, stop, pitch) in FILE ticks
+ 
+-    for track in mid.tracks:
++    for track_index, track in enumerate(mid.tracks):
+         tick = 0
+         active = {}
+         for msg in track:
+             tick += msg.time
+-            # TODO 1: if msg is set_tempo, convert with tempo2bpm and save as bpm
++            if msg.type == "time_signature" and (msg.numerator, msg.denominator) != (4, 4):
++                raise ValueError("Only 4/4 is supported")
+             if msg.type == "set_tempo":
++                if tempo_seen or tick != 0 or msg.tempo <= 0:
++                    raise ValueError("Expected a single positive tempo at tick 0")
++                tempo_seen = True
+                 bpm = tempo2bpm(msg.tempo)
+-            # TODO 2: on a press (note_on, velocity > 0), remember the start tick
+-            elif msg.type == "note_on" and msg.velocity > 0: 
+-                active[msg.note] = tick
+-            # TODO 3: on a release (note_off OR note_on with velocity 0),
+-            #         pop the start and append (start, tick, msg.note) to raw_notes
+-            elif msg.type == "note_off" or (msg.type == 'note_on' and msg.velocity == 0):
+-                start = active.pop(msg.note)
+-                raw_notes.append((start, tick, msg.note))
++            if msg.type not in ("note_on", "note_off"):
++                continue
++            if melody_track is not None and melody_track != track_index:
++                raise ValueError("Select a single melody track before import")
++            melody_track = track_index
++            key = (msg.channel, msg.note)
++            if msg.type == "note_on" and msg.velocity > 0:
++                if key in active:
++                    raise ValueError(f"Duplicate start {key} at {tick}")
++                active[key] = tick
++            else:
++                if key not in active:
++                    raise ValueError(f"Unmatched release {key} at {tick}")
++                raw_notes.append((active.pop(key), tick, msg.note))
++        if active:
++            raise ValueError(f"Unreleased notes: {sorted(active)}")
+ 
+     if not raw_notes:
+         raise ValueError(f"{path}: no notes found")
+--- a/accomp/render.py
++++ b/accomp/render.py
+@@ -93,19 +93,38 @@
+              "ends": {name: tick}}.
+     """
+     mid = MidiFile(path)
++    names = [track.name for track in mid.tracks]
++    if mid.type != 1 or names != ["conductor", *PARTS]:
++        raise ValueError(f"Unexpected type or track layout: {mid.type}, {names}")
++    meter_seen = False
+     out = {"ppq": mid.ticks_per_beat, "tempo": None, "parts": {}, "ends": {}}
+ 
+     for track in mid.tracks:
+         tick = 0
+         active = {}   # (channel, pitch) -> (start tick, velocity) for notes still sounding
+         notes = []
++        program_seen = False
+         for msg in track:
+             tick = tick + msg.time          # add EVERY delta before filtering
+             if msg.type == "set_tempo":
++                if track.name != "conductor" or tick or out["tempo"] is not None:
++                    raise ValueError("Expected one conductor tempo at tick 0")
+                 out["tempo"] = msg.tempo
++            if msg.type == "time_signature":
++                if (track.name != "conductor" or tick or meter_seen or
++                        (msg.numerator, msg.denominator) != (4, 4)):
++                    raise ValueError("Expected one 4/4 signature at conductor tick 0")
++                meter_seen = True
++            if msg.type == "program_change":
++                if (track.name not in PARTS or tick or program_seen or
++                        (msg.channel, msg.program) != PARTS[track.name][:2]):
++                    raise ValueError(f"Unexpected program change on {track.name}")
++                program_seen = True
+             if msg.type != "note_on" and msg.type != "note_off":
+                 continue
+ 
++            if not program_seen:
++                raise ValueError(f"Note before program selection on {track.name}")
+             key = (msg.channel, msg.note)
+             if msg.type == "note_on" and msg.velocity > 0:
+                 if key in active:
+@@ -118,11 +137,15 @@
+                 start, vel = active.pop(key)
+                 notes.append((start, tick, msg.note, msg.channel, vel))
+ 
++        if track.name in PARTS and not program_seen:
++            raise ValueError(f"Missing program on {track.name}")
+         if len(active) > 0:
+             raise ValueError(f"{track.name}: notes never released {sorted(active)}")
+         notes.sort()
+         out["parts"][track.name] = notes
+         out["ends"][track.name] = tick
++    if not meter_seen:
++        raise ValueError("Missing 4/4 signature")
+     return out
+ 
+ 
+--- a/accomp/validate.py
++++ b/accomp/validate.py
+@@ -88,6 +88,10 @@
+         if type(row["bar"]) is not int:
+             raise PlanError("shape", f"row {row_number}: bar must be an integer",
+                             row=row_number, got=repr(row["bar"]))
++        for field in ("chord", "piano", "cello"):
++            if not isinstance(row[field], str):
++                raise PlanError("shape", f"row {row_number}: {field} must be a string",
++                                row=row_number, field=field)
+         row_number = row_number + 1
+ 
+     # 3. order
+@@ -118,7 +122,13 @@
+                                 bar=row["bar"], field=part, allowed=list(table))
+ 
+     # 5. ensemble
+-    for row in bars:
++    if not request.ensemble or any(p not in PATTERNS for p in request.ensemble):
++        raise ValueError(f"Unsupported ensemble: {request.ensemble}")
++    for row in bars:
++        for part in PATTERNS:
++            if part not in request.ensemble and row[part] != "rest":
++                raise PlanError("ensemble", f"bar {row['bar']}: {part} must rest",
++                                bar=row["bar"], part=part)
+         if row["piano"] == "rest" and row["cello"] == "rest":
+             raise PlanError("ensemble", f"bar {row['bar']}: no accompaniment part sounds",
+                             bar=row["bar"])
+--- a/tests/test_review_contracts.py
++++ b/tests/test_review_contracts.py
+@@ -1,4 +1,4 @@
+-"""Review reproductions. Remove each xfail marker when its contract is met."""
++"""Regression tests for input, validation and export contracts."""
+ 
+ import pytest
+ from mido import Message, MetaMessage, MidiFile
+@@ -10,7 +10,6 @@
+ from accomp.validate import PlanError, validate
+ 
+ 
+-@pytest.mark.xfail(strict=True, raises=TypeError, reason="Pattern lookup leaks TypeError")
+ def test_model_array_is_a_structured_plan_error():
+     request = s01()
+     plan = rule_planner(request)
+@@ -20,7 +19,6 @@
+     assert exc.value.check == "shape"
+ 
+ 
+-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="Ensemble is ignored")
+ def test_piano_only_request_rejects_sounding_cello():
+     request = s01()
+     request.ensemble = ["piano"]
+@@ -30,7 +28,6 @@
+ 
+ 
+ @pytest.mark.parametrize("case", ["meter", "unterminated_note"])
+-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="Bad input silently accepted")
+ def test_fixed_meter_import_rejects_unsupported_input(tmp_path, case):
+     path = tmp_path / "input.mid"
+     midi = MidiFile(type=0, ticks_per_beat=480)
+@@ -47,7 +44,6 @@
+ 
+ 
+ @pytest.mark.parametrize("event", ["program_change", "time_signature"])
+-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="Read-back ignores playback metadata")
+ def test_verify_rejects_modified_export(tmp_path, event):
+     request = s01()
+     parts = validate(rule_planner(request), request)

@@ -1,0 +1,816 @@
+---
+title: "Opera Accompaniment Generator: Lesson 8"
+subtitle: "Code Review, Dataset Engineering and Plan Design | Prepared for Sussi Zhu"
+author: "Jason"
+date: "December 24, 2026"
+pdf-engine: xelatex
+mainfont: "Times New Roman"
+CJKmainfont: "Songti SC"
+format:
+  pdf:
+    toc: false
+    number-sections: false
+    geometry: margin=0.68in
+    fontsize: 10pt
+    linestretch: 1.09
+    colorlinks: true
+    keep-tex: false
+    include-in-header:
+      text: |
+        \usepackage{musixtex}
+        \usepackage{tikz}
+        \usepackage{longtable}
+        \usepackage{booktabs}
+        \usepackage{array}
+        \usepackage{enumitem}
+        \usepackage{xcolor}
+        \usepackage{fancyhdr}
+        \usepackage{fvextra}
+        \definecolor{navy}{HTML}{17365D}
+        \setlist{nosep,leftmargin=1.28em}
+        \setlength{\parskip}{3pt}
+        \setlength{\parindent}{0pt}
+        \renewcommand{\arraystretch}{1.12}
+        \fvset{breaklines=true,breakanywhere=true}
+        \pagestyle{fancy}
+        \fancyhf{}
+        \lhead{\small Sussi Zhu: Music AI}
+        \rhead{\small Lesson 8: Code Review and Plan Design}
+        \cfoot{\thepage}
+---
+
+# A rehearsal problem
+
+You give a singer the two versions from Lesson 7. She likes the first three beats of A. She also likes the space at the end of bar 2 in B. “Could I have both? Keep the cello exactly as it is.” Before opening the code, tap the four beats under “stay here” and mark the moment the piano should release.
+
+## S01, the same four-bar phrase
+
+The voice, words and timing come from the original Lesson 7 teaching example. Use the same player for all three files in `listen/`. Count at 100 quarter notes per minute. The guide flute stands in for the singer.
+
+~~~{=latex}
+\begin{music}
+\parindent0pt
+\instrumentnumber{1}
+\generalmeter{\meterfrac44}
+\nobarnumbers
+\startextract
+\vnotes4.60\elemskip\cchar{-6}{Let}\qu e\cchar{-6}{the}\qu g\cchar{-6}{dawn}\qu h\cchar{-6}{in}\qu g\en\bar
+\vnotes4.60\elemskip\cchar{-6}{stay}\hu h\sk\cchar{-6}{here}\qu f\qp\en\bar
+\vnotes4.60\elemskip\cchar{-6}{sing}\qu d\cchar{-6}{with}\qu g\cchar{-6}{me}\hl i\sk\en\bar
+\vnotes4.60\elemskip\cchar{-6}{now}\hlp j\sk\sk\qp\en
+\endextract
+\end{music}
+~~~
+
+| Version | Listen to bar 2 | What evidence would settle the question? |
+|:--------|:--------------------------------|:-------------------------------------------|
+| A | Does the piano leave a gap after “here”? | Inspect the ends of the notes already sounding. |
+| B | What happens under “stay”? | Compare when each piano key goes down. |
+| C | Can you hear what changed relative to A? | Find the changed events and prove the bass stayed fixed. |
+
+## From a listening request to a test
+
+Write one sentence that would make you reject a candidate even if it sounded beautiful. For this singer, replacing the first three beats breaks the request. A second listener might prefer the busier version, but that preference cannot override the instruction.
+
+This lesson starts with your program. You will make six small failures visible, repair each at the layer that owns it and inspect a real training example that cannot fit the classroom plan. Then you will decide which musical choices the data can teach.
+
+**Materials.** The ZIP contains a `before` folder, an `after` folder, seven small training examples and three ready-to-play MIDI files. The main exercises run on a CPU. You can do the listening and paper exercises without installing anything.
+
+\newpage
+
+# Key Questions and Answers
+
+**Does the project work?** The classroom rule already produces a playable arrangement. Six new tests expose missing checks around input, plan validation and export. The reference solution adds a narrow editing tool and two data readers. The full project is still in development.
+
+**Do we need more data?** For a first melody-to-chord experiment, we have enough to build and challenge a baseline. For a system that knows which rehearsal edit a singer wants, the missing evidence is a reviewed request paired with an acceptable change.
+
+| Pages | Question | Short answer |
+|:-------|:---------------------------------|:--------------------------------------------|
+| 3 | Q92. What already runs? | Trace both entry points and separate the original program from the supplied repairs. |
+| 4–5 | Q93–94. Did the input survive? | Reject an unsupported meter and detect a note that never ends. |
+| 6–7 | Q95–96. Is the plan legal? | Validate field types before lookup and enforce the requested ensemble. |
+| 8–9 | Q97–98. Did the file preserve the plan? | Change a program or meter without changing the notes. Reopen the file. |
+| 10–12 | Q99–101. Why do examples disappear? | Count compatibility losses, protect the split and convert durations to endpoints. |
+| 13–16 | Q102–105. How should a plan change? | Keep harmony intervals, piano events and local edit requests separate. Connect only the supported cases to the old renderer. |
+| 17–18 | Q106–107. Which baseline wins? | Duration accuracy and the timing of root changes answer different questions. |
+| 19–20 | Q108–109. What needs code or training? | Choose a limited prediction task, write acceptance tests and keep an exact edit deterministic. |
+| 21–22 | Lab and answer key | Reproduce, compare, edit and explain a failure without opening a hidden test set. |
+
+## Three terms you will use throughout the lesson
+
+A **contract** states what an operation guarantees and when it must refuse a request. A **label** is a recorded answer used for supervision. A **baseline** is a method you can rerun under the same conditions as a new candidate. The same file might satisfy a timing contract, differ from a score label and still be a singer's preferred version.
+
+## How to work through the files
+
+Start with the ZIP's `START_HERE.md`. Run the two snapshots in separate processes so Python cannot reuse the first import of `accomp`. A reported failure is useful only when you can explain which fact should have triggered rejection.
+
+If time is short, reproduce the crash on page 6 and the file mutation on page 8. Then follow the training example from pages 10 to 16. Save your predictions for A, B and C before reading the check results. The page numbers refer to this handout.
+
+\newpage
+
+# Question 92: Which parts of your project already work?
+
+Start at the command line. Both entry points can deliver MIDI, but they obtain their melody in different ways. That distinction tells you where to look when a test fails. A correct built-in demo can pass while the importer quietly loses part of a file.
+
+| Entry or stage | What the original code does | Boundary to remember |
+|:----------------|:----------------------------------|:-----------------------------------|
+| `s01.py` | Creates the ten-note phrase in Python. Saves A and B with plans and metadata. | Reading a custom JSON plan still uses the same S01 melody. |
+| `run.py` | Reads a MIDI file, calls the rule and writes a new MIDI file. | It does not save its plan. It collects notes across tracks. |
+| `rule_planner` | Picks C, F, G or Am by duration covered. Assigns one pattern per part per bar. | Ties depend on the order of the four choices. Silent bars raise an error. |
+| `validate` | Checks the plan, expands patterns and checks requested windows and pitch ranges. | A missed field check can let a bad plan through or crash the caller. |
+| `write_midi` and `verify` | Write the guide, piano and cello, reopen the file and compare events. | A wrong expansion shared by writer and verifier can agree with itself. |
+
+**A real import decision.** The separate 01.mid in the original coursework had 25 notes at 90 BPM. Its last note ended at tick 7,680, but the track ended at 26,880. The importer infers four bars from the final note, discarding ten trailing bars. Those bars could be export padding or planned waiting time. Preserve the original length in a future request and let the user choose a policy.
+
+In `before/`, run the two commands below in the activated environment. The first reconstructs the original test result. The second forces six expected failures to run as ordinary tests. Read the exception before looking at the repair.
+
+~~~bash
+python -m pytest -q tests/test_lesson7.py
+python -m pytest -q tests/test_review_contracts.py --runxfail
+~~~
+
+## Follow-up 1: Why does the first command pass all 26 tests?
+
+The earlier tests check useful facts, including the bar-2 piano attacks, the lyric anchor and a repeated pitch at a bar line. None changes the exported instrument after writing. Passing tells you which cases worked. A mutation test changes one detail of a good file and asks whether the checker notices.
+
+## Follow-up 2: What is the difference between the two folders?
+
+In `before`, the original Python implementation has two extra positive tests and six strict expected failures. A normal run reports 28 passed and 6 xfailed. In `after`, the six repairs bring the shared suite to 34 passes. The lesson adds 11 data checks and 5 editing checks for 50 passes. The additional tests and sample solutions are provided for study. You still need to implement the next independent change.
+
+\newpage
+
+# Question 93: Why did a 3/4 melody pass a 4/4 importer?
+
+Valid notes can still land in the wrong bars. The original importer converts the resolution of the clock, then groups every four quarter notes into one bar. It never asks how many beats the score puts in a bar.
+
+**Reproduce the failure.** Run this command from `before/`. The quotes around the test name protect the square brackets from the shell.
+
+~~~bash
+python -m pytest -q tests/test_review_contracts.py --runxfail -k 'input[meter]'
+~~~
+
+The test writes a tiny MIDI file with a 3/4 signature and one quarter note. It expects `load_melody` to raise `ValueError`. The message `DID NOT RAISE` means the importer accepted the file. The single note is enough to expose the missing check. To see the musical consequence, imagine extending the melody to a second bar.
+
+| Tick at 480 PPQ | Written position in 3/4 | Position assigned by the old importer |
+|:----------------|:------------------------|:-------------------------------------|
+| 0 | Bar 1, beat 1 | Bar 1, beat 1 |
+| 1440 | Bar 2, beat 1 | Bar 1, beat 4 |
+| 1920 | Bar 2, beat 2 | Bar 2, beat 1 |
+
+**Find the cause.** In `accomp/midi_input.py`, lines 17–32 handle tempo and note messages. Line 45 then calls `bar_and_offset` with a fixed bar length of 1,920 ticks. Changing the input resolution to 480 ticks per quarter note (PPQ) preserves the error.
+
+**Repair fragment.** Check the meter while reading messages, before assigning notes to bars.
+
+~~~python
+if msg.type == "time_signature" and (msg.numerator, msg.denominator) != (4, 4):
+    raise ValueError("Only 4/4 is supported")
+~~~
+
+Run the same command from `after/`. One test passes because the importer now explains its limit.
+
+## Follow-up 1: What if the file has no time signature?
+
+The repaired importer assumes 4/4 when the signature is missing. Mark that assumption in the user interface and allow the singer to correct it. An explicit change to 3/4 later in the file still triggers the guard.
+
+## Follow-up 2: How would you support a waltz?
+
+For a fixed meter, compute the bar length as `PPQ * 4 * numerator / denominator`. Use 1,440 ticks for 3/4 at 480 PPQ. Pass the meter through the request, pattern lengths, constraint windows and writer. Test that tick 1,440 starts bar 2 in both the request and the exported score.
+
+\newpage
+
+# Question 94: How can a missing release erase the last note?
+
+The importer records a complete note only when its release arrives. If a track ends with a key still held, the original loop discards that unfinished note. A singer could hear a missing final syllable even though the program reports success.
+
+**Reproduce the failure.** From `before/`, run the second input case.
+
+~~~bash
+python -m pytest -q tests/test_review_contracts.py --runxfail -k unterminated_note
+~~~
+
+The test expects `ValueError` and reports `DID NOT RAISE`. Trace the two collections in `accomp/midi_input.py`, lines 17–35. The original `active` dictionary remembers a start tick by pitch. The `raw_notes` list receives a tuple only after a matching release.
+
+| Tick | Message | Active pitches afterward | Complete notes |
+|:-----|:---------------------|:-------------------------|:---------------|
+| 0 | Start pitch 60 | 60 | 0 |
+| 480 | Release pitch 60 | None | 1 |
+| 480 | Start pitch 61 | 61 | 1 |
+| 480 | End of track | 61 still waiting | 1 |
+
+The condition `if not raw_notes` is false because pitch 60 already has a release. The later melody checks receive one valid note. By then they have lost the evidence that another key was pressed.
+
+**Repair fragment.** Run this check just after the message loop for each track. The repaired reader uses a pair of values, channel and pitch, as the dictionary key.
+
+~~~python
+if active:
+    raise ValueError(f"Unreleased notes: {sorted(active)}")
+~~~
+
+Repeat the command from `after/`. The test passes. In this example the unresolved key is `(0, 61)`. A valid track ends with an empty dictionary.
+
+## Follow-up 1: Why keep one good note in the test?
+
+With only a dangling start, the old importer raises its generic “no notes found” error. A test expecting any `ValueError` could pass accidentally. Including the complete note takes that shortcut away. You can strengthen the repaired test further by matching the words “Unreleased notes.”
+
+## Follow-up 2: Can we close the note at the end of the file?
+
+Here the final start and the end occur at tick 480. Closing there creates a zero-length note. A different file might include ten bars of export padding and create an implausibly long note. Ask for a corrected source or let the user review the proposed duration before saving it.
+
+\newpage
+
+# Question 95: Why does an empty array crash the plan validator?
+
+A JSON parser accepts arrays. Our piano field requires the name of one pattern. The original validator lets the array reach a Python dictionary lookup. The resulting programming error leaves the caller without a usable explanation of the invalid choice.
+
+**Reproduce the failure.** Run the following command from `before/`.
+
+~~~bash
+python -m pytest -q tests/test_review_contracts.py --runxfail -k model_array
+~~~
+
+The test starts with a valid S01 plan and assigns `plan["bars"][0]["piano"] = []`. The row still has all four required fields. The test expects a `PlanError` whose check is `shape`. Python reports `TypeError: unhashable type: 'list'`.
+
+**Trace the lookup.** Lines 78–91 of `accomp/validate.py` check the field names and the integer bar number. Lines 113–115 then look for the requested pattern in a dictionary. A dictionary uses a stable hash to find a key. Python lists can change and cannot serve as dictionary keys.
+
+**Repair fragment.** Check the type of each musical choice while checking the shape of the row. This gives every later step a predictable input type.
+
+~~~python
+for field in ("chord", "piano", "cello"):
+    if not isinstance(row[field], str):
+        raise PlanError("shape", f"row {row_number}: {field} must be a string",
+                        row=row_number, field=field)
+~~~
+
+Run the test from `after/`. It passes when the checker reports a shape error. Inspect `exc.value.details` in a debugger. The additional fields identify row 1 and the piano choice.
+
+## Follow-up 1: How should three different values behave?
+
+| Piano value | First result | Reason |
+|:---------------|:-----------------|:---------------------------------------|
+| `[]` | Shape error | A string is required. |
+| `"arpeggio"` | Vocabulary error | The spelling is absent from the pattern table. |
+| `"broken"` | Passes both checks | Timing and ensemble constraints still apply. |
+
+This distinction lets the caller ask for the right change. Converting the array to the string `"[]"` would hide the original type mistake.
+
+## Follow-up 2: Which failures should a model retry?
+
+A future planner can use a structured error to replace the piano value, then submit the whole plan for validation again. Keep the melody and request fixed. A broad handler that treats every Python exception as a bad plan could send a genuine implementation bug back to the model repeatedly. Surface unexpected exceptions to the developer.
+
+\newpage
+
+# Question 96: Why does the cello play in a piano-only rehearsal?
+
+The request names the instruments the singer wants. The plan names the actions they should take. A plan can use valid actions and still contradict the request. Check the two objects together before generating any notes.
+
+**Reproduce the failure.** Run this case from `before/`.
+
+~~~bash
+python -m pytest -q tests/test_review_contracts.py --runxfail -k piano_only
+~~~
+
+The test sets `request.ensemble = ["piano"]`, then deliberately calls `rule_planner(request, cello="root")`. Every row asks the cello to sustain the chord root. Pytest reports `DID NOT RAISE` because validation accepts the unwanted instrument.
+
+**Find the cause.** In `accomp/validate.py`, lines 120–124 reject a bar only when both parts rest. That rule answers “Does any accompaniment sound?” The singer also needs an answer to “Has every instrument I excluded stayed silent?”
+
+**Repair fragment.** In the ensemble loop, check each part against the request. The patch also checks that the requested ensemble is nonempty and contains supported names.
+
+~~~python
+for part in PATTERNS:
+    if part not in request.ensemble and row[part] != "rest":
+        raise PlanError("ensemble", f"bar {row['bar']}: {part} must rest",
+                        bar=row["bar"], part=part)
+~~~
+
+Repeat the command from `after/`. The test passes when the validator rejects the sounding cello. For a positive example, call `rule_planner(request, cello="rest")` and check that `validate(plan, request)["cello"]` is empty.
+
+| Piano | Cello | Requested instruments | Expected result |
+|:-----------|:-----------|:------------------------|:----------------------------|
+| block | root | Piano only | Reject the cello |
+| block | rest | Piano only | Accept |
+| rest | rest | Piano only | Reject the empty bar |
+| block | root | Piano and cello | Accept |
+
+## Follow-up 1: Why keep a cello field at all?
+
+The classroom format requires the same four keys in every row. Keeping `cello` and setting its value to `"rest"` allows the existing pattern code to return an empty event list. Removing the key would fail the shape check first. A later format could represent only the requested instruments, provided all readers agree on the change.
+
+## Follow-up 2: Does the repair make the planner follow instructions?
+
+The validator now catches the conflict. The original planner still chooses a sounding cello by default. A useful next change is to choose defaults from the requested ensemble and then validate any overrides. Test both paths. A piano-only default should succeed immediately. An explicit conflicting override should trigger a clear error that identifies the part and the first affected bar.
+
+\newpage
+
+# Question 97: How can a violin pass a piano check?
+
+The name of a track helps a reader find it. A MIDI program change tells a compatible player which instrument sound to select on a channel. You can keep the name “piano,” preserve every pitch and attack, and change the sound by modifying one message.
+
+**Reproduce the failure.** Run this command from `before/`.
+
+~~~bash
+python -m pytest -q tests/test_review_contracts.py --runxfail -k program_change
+~~~
+
+The test first writes an S01 file and verifies it successfully. It then finds the piano track, changes its zero-based program number from 0 to 40 and saves the file again. Under General MIDI, this changes acoustic grand piano to violin. The second verification should raise an exception. Pytest reports `DID NOT RAISE`.
+
+**Find the cause.** In `accomp/render.py`, lines 104–107 skip the program message. Lines 139–145 unpack a variable named `program`, yet the expected note tuple includes only start, stop, pitch, channel and velocity. All five still match.
+
+**Repair fragment.** Inspect program changes before skipping messages that carry no notes.
+
+~~~python
+if msg.type == "program_change":
+    if (track.name not in PARTS or tick or program_seen or
+            (msg.channel, msg.program) != PARTS[track.name][:2]):
+        raise ValueError(f"Unexpected program change on {track.name}")
+    program_seen = True
+~~~
+
+Run the same case from `after/`. The original export still passes and the changed file now fails verification. That pair of outcomes makes the test pass.
+
+## Follow-up 1: How do you read the condition?
+
+The piano entry is `(1, 0, 52)`. Taking the first two items gives the expected channel and program, `(1, 0)`. The changed message contains `(1, 40)`. A nonzero tick also triggers rejection, as does a second program selection. The reader resets `program_seen` for each track and checks that a program appears before the first note.
+
+## Follow-up 2: Can you promise that two listeners hear the same piano?
+
+Different players may use different sound libraries or ignore program changes. The verifier establishes which instrument the MIDI file requests. For a listening comparison, use the same synthesizer, sound library and playback settings for both versions. Otherwise a change in timbre could influence a listener's preference for a piano pattern.
+
+\newpage
+
+# Question 98: Can every note be correct while the exported bars are wrong?
+
+Yes. The file can store accurate tick positions and a conflicting time signature. A score editor can then display the same events against different bar lines. A singer who asks to rehearse from bar 3 could start at a different phrase.
+
+**Reproduce the failure.** Run this command from `before/`.
+
+~~~bash
+python -m pytest -q tests/test_review_contracts.py --runxfail -k time_signature
+~~~
+
+The test verifies a correct export, reopens its conductor track and changes the numerator from 4 to 3. The denominator stays 4. The test expects verification to reject the altered file. Pytest reports `DID NOT RAISE`.
+
+**Find the cause.** In `accomp/render.py`, lines 104–107 save tempo and skip the time signature. Lines 129–152 compare resolution, tempo, note events and track endings. All those values survive this edit. At 480 PPQ, the original start of bar 3 is tick 3,840. A 3/4 display puts bar 3 at tick 2,880, two quarter notes earlier.
+
+**Repair fragment.** Read the time signature while processing the conductor track. The repaired reader initializes `meter_seen` once per file.
+
+~~~python
+if msg.type == "time_signature":
+    if (track.name != "conductor" or tick or meter_seen or
+            (msg.numerator, msg.denominator) != (4, 4)):
+        raise ValueError("Expected one 4/4 signature at conductor tick 0")
+    meter_seen = True
+~~~
+
+After all tracks, the reader rejects a missing signature too. Run the command from `after/`. The unchanged file passes verification and the altered one raises `ValueError`.
+
+## Follow-up 1: Why check meter again after Question 93?
+
+Question 93 protects the input to the planner. This test protects the file handed to the singer. Between those two boundaries, a writer can emit incorrect metadata or another editor can modify the file. A controlled change after a successful export tests the reader independently of the writer.
+
+## Follow-up 2: Should the verifier accept a future 3/4 arrangement?
+
+Yes, once the request specifies 3/4 and the renderer supports it. Compare the observed signature with the request, recompute bar boundaries and check the final tick. Four full bars in 3/4 at 480 PPQ should end at tick 5,760. Also test a missing signature and a duplicate signature so a correct first message cannot hide a later change.
+
+\newpage
+
+# Question 99: Why do only three training windows fit the old plan?
+
+The classroom renderer makes three strong assumptions. Every bar lasts four quarter notes. Each bar has one chord from a list of four. A vocal note ends in the bar where it starts. Test those assumptions against the labels before deciding how large a model you need.
+
+Open `after/examples/pdsa_3790_m001.json`. This four-bar training excerpt has six melody notes and three chord segments. The first segment spans two bars. The last change falls halfway through bar 4. Even if you doubled the chord vocabulary, one row per bar would still have nowhere to put that change.
+
+**Compatibility audit.** Each row below starts with the survivors of the previous row. These counts come from the full chord training split. The class packet contains a few examples you can inspect by hand.
+
+| Requirement added | Windows left | Lost at this step | What failed? |
+|:-------------------------------------------|-------------:|------------------:|:------------------------|
+| Start with the PDSA training split | 1,224 | 0 | Four bars per window |
+| Require 4/4 | 665 | 559 | Other meters |
+| Require every chord start on a bar line | 220 | 445 | Changes inside bars |
+| Require C, F, G or Am throughout | 4 | 216 | Other chord labels |
+| Require no vocal note across a bar line | 3 | 1 | A sustained melody |
+
+The three windows come from **two scores**. All three pass a narrow conversion that supplies classroom patterns. The number of human-labeled examples of the complete four-field classroom plan is still zero. A valid conversion cannot manufacture an artist's choice of texture.
+
+**Trace one survivor.** In the seven-file example folder, the rows ending in `4119_m002` and `4119_m006` share a score ID. If you assigned these two rows to different splits, you would leak one song across that boundary. This is why the small compatibility count must also be reported in independent works.
+
+## Follow-up 1: Should you discard the other 1,221 examples?
+
+Keep them. A 3/4 example may be perfectly useful for predicting chord intervals. A seventh chord conveys useful information even if the current piano player cannot realize it. Attach a reason when the old renderer cannot handle a row. Treat that reason as a limitation of the consumer.
+
+A separate count finds cross-bar singing in 192 of the 665 windows. Some also have mid-bar harmony changes. Subtracting all 192 after subtracting the 445 would count some failures twice.
+
+## Follow-up 2: Why does the small packet produce a different percentage?
+
+Run `python lesson8_plan.py` from `after/`. You have six deliberately selected chord examples and one piano example. Three successes among six chord rows make a useful debugging puzzle. They cannot estimate the success rate across all 1,224. The full training result is about 0.25%. State both the filter and the denominator whenever you report coverage.
+
+\newpage
+
+# Question 100: What should one training example contain?
+
+You need a question the model can answer at rehearsal time and an answer that somebody actually supplied. Keep a third record that tells you where the pair came from. It lets you investigate errors and keep versions of the same piece together.
+
+The project has two collections of four-bar examples. A window is one excerpt. A score can contribute several windows. The split counts below are windows, while the first numeric column counts scores with at least one retained excerpt.
+
+| Collection | Scores | Train | Validation | Test | Observed answer |
+|:-------------------------|-------:|------:|-----------:|-----:|:----------------------------|
+| PDSA | 341 | 1,224 | 145 | 157 | Timed chord symbols |
+| OpenScore Lieder | 980 | 6,174 | 772 | 771 | Timed piano notes |
+| Total across tasks | 1,321 | 7,398 | 917 | 928 | 9,243 windows |
+
+Here is how to unpack one row. Run this example in a Python interpreter started inside `after/`. The first two variables are sufficient to check the pair. The third belongs in a log, outside the model input.
+
+~~~python
+import json
+from pathlib import Path
+row = json.loads(Path("examples/pdsa_3790_m001.json").read_bytes())
+x = row["input"]                     # meter, ppq, melody
+y = row["target"]                    # chords
+audit = (row["score_id"], row["id"])
+print(x["meter"], len(x["melody"]), list(y))
+~~~
+
+## Follow-up 1: Why split by work before cutting windows?
+
+Imagine a song contributes bars 1–4 to training and bars 2–5 to validation. Three bars reappear. A model can look impressive while recalling a phrase it has already seen. Assign the work to one split first. Keep its arrangements, transpositions and nearby windows together when you can identify them.
+
+The current PDSA audit checks score IDs. The Lieder package also groups related works into 243 groups. Neither check rules out every near-duplicate. An extra test subtracts the first pitch from every melody pitch and compares onset, duration and relative pitch. It catches exact transpositions while missing ornamented variants.
+
+## Follow-up 2: Can we count a pilot file as new data?
+
+Each pilot of 128 examples is already inside its task's training split. A prompt and completion are another view of the same pair. Concatenating both copies changes their training weight. Keep one canonical record and derive each view when needed. Reserve validation for choosing settings and leave the test labels sealed until you freeze the experiment.
+
+\newpage
+
+# Question 101: How do you keep time when the data format changes?
+
+A three-number event can mean two different things. In the v1 dataset, the second number is **duration**. In the renderer, it is **stop**. Both use absolute starts measured in ticks from the beginning of the excerpt. Mixing the two conventions can create a zero-length note or quietly shorten a valid one.
+
+In the running PDSA example, one vocal event starts at tick 4,800 and lasts 1,920 ticks. It ends at 6,720. A bar line falls at 5,760. The singer holds the same note through that line.
+
+| Representation | Start | Second value | Meaning |
+|:--------------------------|------:|-------------:|:------------------------------------------|
+| Dataset | 4,800 | 1,920 | Duration measured from this onset |
+| Internal event | 4,800 | 6,720 | First tick after the note |
+| Bar 3 contribution | 4,800 | 5,760 | 960 ticks of evidence |
+| Bar 4 contribution | 5,760 | 6,720 | Another 960 ticks, with no new attack |
+
+Use a half-open interval $[s,e)$. It includes tick $s$ and excludes $e$. In `after/lesson8_plan.py` the `intervals` function converts a row once. To score each bar, use the intersection length without changing the event itself.
+
+~~~python
+def overlap(start, stop, left, right):
+    return max(0, min(stop, right) - max(start, left))
+
+assert overlap(4800, 6720, 3840, 5760) == 960
+assert overlap(4800, 6720, 5760, 7680) == 960
+assert overlap(4800, 6720, 6720, 7200) == 0
+~~~
+
+## Follow-up 1: What happens exactly on a bar line?
+
+An event from tick 0 to tick 1,920 in 4/4 occupies only bar 1. Its last occupied tick is 1,919. Compare `start // bar` with `(stop - 1) // bar` to detect a crossing for a positive integer duration. Using `stop // bar` would falsely flag every note ending exactly on a downbeat.
+
+## Follow-up 2: Are 3/4 and 6/8 interchangeable?
+
+At 480 ticks per quarter, the length of a bar is $480 \times 4 \times n/d$ for meter $n/d$. Both meters give 1,440 ticks. In 3/4 you can count three quarter-note beats. In 6/8 you often feel two groups of three eighths. Keep the written meter so a future pattern can place its accents correctly. Four bars at either meter end at 5,760, which the old fixed clock would misread as three bars.
+
+\newpage
+
+# Question 102: How should Harmony Plan v2 represent the answer?
+
+Let the model choose a list of timed chord symbols. Let the caller own the clock. A plan can change harmony inside a measure or hold a chord through several measures. This is the first task for which the project already has direct supervision.
+
+Look at `pdsa_3790_m001` again. A row in `bars` would have to choose between two harmonies in bar 4. Here is the complete supervised answer for that window, preserved exactly in start, duration and symbol.
+
+~~~json
+{"chords": [[0,3840,"F"], [3840,2880,"Bb"], [6720,960,"C7"]]}
+~~~
+
+| Segment | Internal interval | Where does it sound? | Cursor after it |
+|:---------|:--------------------|:--------------------------------------|----------------:|
+| F | [0, 3840) | Bars 1 and 2 | 3,840 |
+| Bb | [3840, 6720) | Bar 3 and the first half of bar 4 | 6,720 |
+| C7 | [6720, 7680) | Bar 4, beats 3 and 4 | 7,680 |
+
+The **cursor** is the first tick still needing an answer. Initialize it at zero. Require each next start to equal it. Advance by a positive duration and finish exactly at the end of the clip. A start below the cursor overlaps the previous segment. A start above it leaves a gap.
+
+~~~python
+from lesson8_plan import checked_plan
+plan, voice, spans = checked_plan(x, y, "chords")  # x and y from page 11
+assert plan["schema"] == "harmony.v2"
+assert plan["total_ticks"] == 7680
+assert spans[-1] == (6720, 7680, "C7")
+~~~
+
+**What the program returns.** The result adds `schema`, `meter`, `ppq` and `total_ticks` alongside the original `chords`. The second return value holds melody intervals. The third holds answer intervals for checking or playback. This separation lets you compare an unmodified target with an internal representation and locate a timing conversion error.
+
+## Follow-up 1: Who chooses the task and the length?
+
+The caller passes `"chords"` and the reviewed input. The answer may contain only the requested key. The program computes the length from four bars, meter and PPQ, then attaches the schema name and clock. A model cannot make a short answer appear complete by changing the clip length. In a future variable-length version, the trusted request will carry that length.
+
+## Follow-up 2: Does a valid plan guarantee a playable chord?
+
+The teaching checker verifies a nonempty symbol and its timing. Even `"mystery"` could pass that structural check. A chord parser must still recognize the symbol, and a voicing function must know how to play it. Retain the original string for comparison. Report an unsupported symbol at the renderer boundary. Silently replacing C7 with C would change the answer that you claim to have preserved.
+
+\newpage
+
+# Question 103: What does the piano dataset actually teach?
+
+Open `examples/os_lc6989204_0011.json`. This OpenScore training window contains 18 vocal notes and 88 piano notes. Its target records what the pianist is asked to play in the score. It does not say whether a teacher wanted a breath, which cello pattern to choose or which notes a pianist could simplify.
+
+~~~python
+import json
+from lesson8_plan import checked_plan, EXAMPLES
+row = json.loads((EXAMPLES / "os_lc6989204_0011.json").read_bytes())
+plan, voice, keys = checked_plan(row["input"], row["target"], "piano")
+print(plan["schema"], len(voice), len(keys))          # piano.v2 18 88
+print([start for start, stop, pitch in keys[:4]])     # [0, 0, 0, 0]
+~~~
+
+The first four notes begin together. A chord-label validator would complain that the second interval overlaps the first. A piano validator must allow polyphony, meaning several pitches can sound together. It can also allow silence. It still checks integer time, positive duration, the clip boundary and MIDI pitch range.
+
+## Follow-up 1: Can a vocal rest provide a label for piano silence?
+
+Inspect the OpenScore training audit in `evidence/audit.json`. The counts below use only internal gaps between successive vocal notes. A new piano onset takes priority over a held note when both occur. The second row is a subset of the first.
+
+| Vocal gap in 4/4 | Gaps | Scores | New attack | Held only | No overlap |
+|:------------------------------|-----:|-------:|-----------:|----------:|-----------:|
+| Exactly 480 ticks | 566 | 154 | 529 | 22 | 15 |
+| Exactly beat 4 of a bar | 89 | 50 | 75 | 6 | 8 |
+
+In the second row, 75 of 89 gaps contain a piano attack. Only 8 have no piano overlap. Labeling every gap “the teacher requested silence” would invent a preference. The audit observes written events in art songs. A rest may have many causes and the last gap of a clip may have no next note to observe.
+
+## Follow-up 2: Could we derive a texture label?
+
+You can compute the number of distinct onset times, simultaneous pitches or the longest sustain. Call these **derived features**. One onset with three simultaneous pitches suggests a block chord, but ornaments and rearticulations complicate the rule. Keep a separate field for how the label was produced. Ask a musician to audit difficult examples before training a classifier on those features.
+
+\newpage
+
+# Question 104: How do you change only the requested beat?
+
+Start from version A. The singer wants no written piano note during the final beat of bar 2, the first three beats unchanged and the same guide and cello throughout. A full-bar pattern switch changes more than the singer authorized.
+
+~~~{=latex}
+\begin{center}
+\begin{tikzpicture}[x=2.25cm,y=.66cm,font=\small]
+\fill[navy!8] (3,-.46) rectangle (4,2.52);
+\foreach \x/\l in {0/1920,1/2400,2/2880,3/3360,4/3840}{
+ \draw[gray!65] (\x,-.5) -- (\x,2.56);
+ \node[above] at (\x,2.58){\l};
+}
+\foreach \y/\t in {2/A,1/B,0/C}{\node[left] at (-.1,\y){\textbf{\t}};}
+\foreach \v in {-.19,0,.19}{
+ \draw[navy,line width=2pt] (0,2+\v) -- (4,2+\v);
+ \draw[navy,line width=2pt] (0,\v) -- (3,\v);
+}
+\draw[navy,line width=2pt] (0,.81) -- (1,.81);
+\draw[navy,line width=2pt] (1,1) -- (2,1);
+\draw[navy,line width=2pt] (2,1.19) -- (3,1.19);
+\node[right] at (4.08,2){held through beat 4};
+\node[right] at (4.08,1){earlier attacks changed};
+\node[right] at (4.08,0){earlier attacks preserved};
+\node[below] at (3.5,-.48){selection};
+\node[below] at (1.5,-.48){preserve these three beats};
+\end{tikzpicture}
+\end{center}
+~~~
+
+Each line represents one written piano note. At 100 BPM the shaded interval lasts 0.6 seconds, from 4.2 to 4.8 seconds. Version A has no new attack there, but three notes are still held. B clears the window by moving two earlier attacks. C keeps all three onsets and moves the three releases to tick 3,360.
+
+~~~json
+{"request_id":"S01", "op":"release_early", "part":"piano",
+ "start_tick":3360, "end_tick":3840}
+~~~
+
+Run `python lesson8_edit.py my_take` from `after/` with a new directory name. The script validates the source, applies the command to the classroom A pattern, exports all three versions and reopens them. The command is deliberately limited to S01. The JSON is a record of the fixed example, and the program does not accept arbitrary user files.
+
+**Check it yourself.** Open `listen/edit.json` and find the two ticks that define the selection. Under the half-open convention a release at 3,360 is allowed and an attack at 3,840 belongs to the following bar. Move the release one tick later in a copy. Even if your ear misses it, the overlap test should fail.
+
+## Follow-up 1: How can a shorter note still be unchanged before the selection?
+
+Compare only what sounded before tick 3,360. A sustained note from 1,920 to 3,840 and one ending at 3,360 both contribute [1920, 3360) to the earlier region. Clip the two ends for that comparison. Preserve pitch, velocity, channel and the count of duplicate events. Compare locked tracks without clipping.
+
+## Follow-up 2: What if a piano note continues into bar 3?
+
+A note ending at 4,080 crosses both edges. Cutting it at 3,360 loses the part after 3,840. Restarting it at 3,840 introduces a new attack. The teaching tool refuses that case. A future interface should ask for permission to change the following entrance. Even a perfectly empty MIDI interval can leave audible reverb or pedal resonance. Listen to the piano alone before promising acoustic silence.
+
+\newpage
+
+# Question 105: How can v2 coexist with the existing renderer?
+
+Keep the original rule as a baseline. Add a small conversion function, or **adapter**, that states when a new harmony answer can be expressed by the earlier format. The adapter must either preserve the supported musical facts or return reasons it cannot.
+
+| Object | Who supplies it? | What it controls |
+|:-------------------------|:---------------------------|:--------------------------------|
+| Reviewed request | Singer or data reader | Meter, clock, melody and allowed task |
+| `harmony.v2` | Chord labels or a candidate predictor | Harmony intervals, with no instrument choices |
+| `piano.v2` | A written piano reference | Overlapping piano notes and rests |
+| v1 `bars` | Rule or a compatible conversion | One chord and two patterns per bar |
+| Local edit | User selection and explicit instruction | What may change in a fixed existing version |
+
+In `after/lesson8_plan.py`, `bridge(row)` checks 4/4 at 480 PPQ, aligned chord starts, the old vocabulary and vocal crossings. A segment spanning two complete measures may supply the same chord to both bars. The adapter assigns the classroom defaults `block` and `root`. They are demonstration choices, never human labels.
+
+~~~python
+import json
+from lesson8_plan import EXAMPLES, bridge
+for name in ("pdsa_3847_m018", "pdsa_4148_m010", "pdsa_3790_m001"):
+    row = json.loads((EXAMPLES / (name + ".json")).read_bytes())
+    reasons, bars = bridge(row)
+    print(name, reasons, bars is not None)
+~~~
+
+The first passes. The second fails only on a cross-bar vocal note. The third reports three independent reasons. All three can supply a well-timed harmony answer. A valid label and an unsupported performance are compatible outcomes.
+
+## Follow-up 1: Should you combine the two collections by row number?
+
+No. Row 17 of one collection describes a different work from row 17 of the other. Even a matching title does not establish the same key, arrangement, pickup or measure numbering. A valid join needs a common work, the same edition or a verified alignment, and compatible time spans. Keep the tasks separate until you have that evidence.
+
+## Follow-up 2: What code would unlock more examples first?
+
+Handle a held vocal note across a bar line. Score only its intersection with each bar and preserve the original guide attack. Test that opening a tied example creates no extra vocal onset. Then support chord changes inside a bar with explicit segment boundaries. Adding many new chord names alone leaves the timing error untouched. Track how many examples each change actually recovers.
+
+\newpage
+
+# Question 106: What should a new model have to beat?
+
+Build a cheap comparison that uses the same excerpts and answers the same question. Here we ask for the **root** of a chord, the note that names it, ignoring octave. C, Cm, C7 and C/E all receive the same root label. A correct root therefore leaves several musical decisions open.
+
+The saved CPU experiment uses 1,224 PDSA training windows from 273 scores and 145 validation windows from 34 other scores. It includes all available meters. Score IDs do not overlap. No exact transposition signature appears in both splits. The test set is outside this experiment.
+
+## What the code does inside one window
+
+1. Divide the melody into cells of 240 ticks, half a quarter note. Count how long each pitch class sounds in the cell. An event crossing the edge contributes to both cells according to its overlap.
+2. For each candidate root, ask how typical the observed melody intervals above it were in training. This gives the current cell a score for each of the 12 possibilities.
+3. Also count how often one root moves to another. Keep separate counts for moves into a downbeat and moves elsewhere. Add one observation to each possible relative movement before normalizing so an unseen move still has finite cost.
+4. Compare whole paths using Viterbi decoding. For each possible current root, keep the best path ending there. Add the local evidence and the reward for arriving from the previous root. At the end, recover the highest-scoring path.
+
+## Follow-up 1: Why can a study of transitions change a prediction?
+
+Here is an illustrative calculation in arbitrary score units. Imagine the preceding root is fixed. One choice fits the current melody slightly better. The other is a more familiar continuation.
+
+| Candidate | Local evidence | Move score | Sum |
+|:-----------------------------|---------------:|-----------:|----:|
+| Remain on the previous root | −1.2 | −0.2 | −1.4 |
+| Move to a different root | −0.9 | −1.0 | −1.9 |
+
+The local rule would move. After adding the transition, staying wins because −1.4 exceeds −1.9. This can smooth out passing notes. It can also delay a change the singer needs to hear.
+
+## Follow-up 2: Is the bar rule here the same as the Lesson 7 rule?
+
+The experiment can choose among 24 major and minor triads and retains the best score for each root. The classroom rule can select only C, F, G and Am. Do not attribute the experimental bar result to the original S01 program. In `evidence/audit.py`, trace `fit`, `predict` and `evaluate`. The predictor sees melody evidence and beat position. Reference roots are reserved for fitting on train and scoring on validation.
+
+\newpage
+
+# Question 107: Did the learned model really improve the result?
+
+It spent more time on the reference root. It also missed more of the exact instants where the root changed than the bar rule did. Both observations matter to a singer who uses a harmony change to prepare an entrance.
+
+**Exploratory validation results.** These are reproduced aggregate counts from `evidence/audit.json`. The denominator is 983,040 validation ticks. A change is a different root in the next 240-tick cell within the same window. There are 477 such reference changes.
+
+| Method | Correct ticks | Root accuracy | Correct / predicted changes | Change F1 |
+|:-------------------------------|--------------:|--------------:|--------------------------:|----------:|
+| Most frequent training root | 137,520 | 13.99% | 0 / 0 | 0.00% |
+| One triad per bar | 338,400 | 34.42% | 218 / 303 | 55.90% |
+| Learned local scores, fixed change cost | 363,840 | 37.01% | 307 / 779 | 48.89% |
+| Learned local scores and transitions | 530,160 | 53.93% | 210 / 291 | 54.69% |
+
+The learned sequence gets $530{,}160/983{,}040 = 53.93\%$ of the duration correct. It predicts 291 changes. Of these, 210 are in the right cells, so precision is $210/291 = 72.16\%$. It finds only $210/477 = 44.03\%$ of the true changes. That fraction is recall.
+
+$$
+F_1 = \frac{2\,\mathrm{correct\ changes}}
+             {\mathrm{predicted\ changes}+\mathrm{reference\ changes}}
+     = \frac{420}{291+477} = 54.69\%.
+$$
+
+## Follow-up 1: Why can two metrics move in opposite directions?
+
+Imagine an eight-cell reference with a long stable opening and a change in the final cell. Holding the opening root throughout scores seven of eight cells correctly and misses the only change. The validation results show a similar concern. The sequence predictor misses 267 real changes, and its change F1 is 1.21 percentage points lower than the bar rule.
+
+The 19.51-point gain in root accuracy compares methods with different inputs and change opportunities. To isolate the effect of learned transitions, compare the last two rows. They share the same local scores and grid.
+
+A second way to read the result is to give each score one vote. On correct root duration the sequence method beats the bar rule on 30 of 34 validation scores and loses on four. That check reduces the influence of works with many windows. It still says nothing about whether a particular singer prefers either version.
+
+## Follow-up 2: What should go into the experiment log?
+
+Record the split, grid, vocabulary, smoothing setting and both metrics. The change measure was added after the initial exploration. Freeze it before the next comparison. A root-only model cannot earn credit for full chord quality, bass voicing, edit safety or listening preference. Measure those separately, and report rejected or timed-out requests alongside delivered examples.
+
+\newpage
+
+# Question 108: Is there enough data to fine-tune anything?
+
+Yes, for a small supervised experiment on chord intervals. The 1,224 training windows are enough to test whether a model can learn the format and improve on a baseline. They come from just 273 scores. A successful practice run cannot establish that the same model generalizes to operatic singing.
+
+| Proposed task | Evidence currently available | Next decision |
+|:-------------------------|:---------------------------------|:---------------------------------|
+| Melody to harmony | 1,224 labeled training windows | Compare a small language model with the CPU baselines. |
+| Melody to piano | 6,174 labeled training windows | Analyze onsets and sustain before attempting long outputs. |
+| Spoken request to edit | No paired teacher commands in either collection | Collect reviewed instructions, selected regions and approved operations. |
+| Rank two playable options | No teacher preferences in these labels | Ask for A, B, tie or neither and record any correction. |
+| Singing to timed notes | No aligned singer audio in these windows | Obtain permission and time annotations before training an audio component. |
+
+## Follow-up 1: What would a first training run look like?
+
+As a research experiment, compare unmodified Qwen2.5-1.5B-Instruct with a small low-rank adapter (LoRA). Freeze the base model and train small added matrices. Use the melody, meter and PPQ as input and only the chord answer from page 13 as the target. Hide the input positions from the loss and retain the answer's end marker.
+
+Start by deliberately fitting 16 training examples. Check that the loss falls and a saved adapter can be reloaded to finish valid answers. Then try the 128-example training pilot. Restart from the same base for the full run. A proposed T4 starting point is FP16, rank 8, one example per microbatch and eight accumulation steps. The earlier chord template peaked at 681 tokens. Check again if you change the template. This lesson runs no GPU training.
+
+Evaluate all candidates on the same validation windows. Compare root scores, change F1, usable answers, latency and failure cases. Compare exact symbols only among systems that predict full symbols. A model that improves syntax alone may still need musical work.
+
+## Follow-up 2: Which data should you collect first?
+
+A proposed first set is 12 original or permitted phrases, each with two distinct instructions. Ask the teacher to approve the selected interval, the permitted edits and the locked parts. These 24 checks help debug behavior. Keep related versions together and reserve them for evaluation if used as acceptance cases. Obtain separate permission before retaining any recording or using it for training. More unrelated scores cannot supply those missing choices.
+
+\newpage
+
+# Question 109: What still needs code, and where could an agent help?
+
+Ask one question at the start of a rehearsal. **Do you already have an accompaniment that must be preserved?** A singer who has the assigned score needs a faithful local change. A singer who supplies only a melody may want a new arrangement. The two jobs have different success conditions.
+
+| Request | What works in this packet | What you still need to build |
+|:----------------------|:------------------------------------|:---------------------------------|
+| Keep my accompaniment | Version C edits the fixed S01 block and checks the exported events. | A separate importer for existing parts, a source revision, a selection and an undo action. |
+| Arrange my melody | The v1 rule renders a limited 4/4 case. The v2 reader checks interval labels. | A segment-aware player, controlled voicings and meter-aware timing. |
+| Interpret my instruction | The fixed edit has an explicit operation and window. | A small allowed vocabulary, ambiguity handling and scoped tool calls. |
+| Help me rehearse | Three MIDI examples are available for comparison. | Count-in, mute guide, loop, choose a version and reopen it on another day. |
+
+A **harness** is the surrounding program that keeps the original version, limits permitted actions, invokes tools, checks results and records what happened. It can keep doing that if the model changes. A speech recognizer can help with spoken instructions. A sung line needs pitch and timing evidence. A future audio model can suggest a location, which the singer should be able to correct.
+
+## Follow-up 1: When is one feedback step worth trying?
+
+“Release the piano on beat four and keep the cello” can use a direct command. “Give me more room” could mean no new attack, no held note or extra time. Ask which effect the singer wants. If a model then proposes an invalid pattern, a tool can return the failed field and the allowed choices. Permit one revised answer. Never let a model unlock tracks, change the original or retry a failed disk write as a musical decision.
+
+Compare direct controls, one model attempt, a second attempt without feedback and a second attempt with the validator's error. Hold the two-attempt budget fixed for the last pair. Count successes over all requests, unauthorized edits, time and model calls. Keep the simpler route if feedback does not help.
+
+## Follow-up 2: How would you know whether the project helps?
+
+Try a small pilot with teachers who already send practice material. Compare the time required to prepare the usual version and a verified edit. Check whether students return on another day and whether teachers voluntarily assign a second phrase. Record failures and assisted cases. These are proposed measurements. The current evidence concerns software behavior and score labels only.
+
+\newpage
+
+# Lab: Prove one fix and extend one idea
+
+Work in a fresh copy of the lesson folder. The setup commands below assume macOS or Linux and Python 3.12. The ZIP includes the code and listening files. Install the bundled Python packages offline from the wheels folder. See `START_HERE.md` for Windows.
+
+~~~bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --no-index --find-links wheels -r before/requirements.txt
+cd before
+python -m pytest -q tests/test_review_contracts.py --runxfail
+cd ../after
+python -m pytest -q
+python lesson8_plan.py
+python lesson8_edit.py my_take
+~~~
+
+The first review command deliberately exits with failures. Run the lines one at a time. Choose a different output name if `my_take` already exists.
+
+## Exercise 1. Read a failure before reading the solution
+
+Choose one input error, one plan error and one output mutation from pages 4–9. Fill in the three rows in `worksheet.md`. Include what changed, the expected result, the actual error and the smallest condition that should catch it. Run each selected test in both folders. Explain why the original valid case still passes.
+
+## Exercise 2. Find the first missing tick
+
+Copy the chord answer on page 13 into a Python dictionary. Move the last start from 6,720 to 6,721 and reduce its duration to 959. Keep the same ending. Predict the first invalid position. Use `checked_plan` with the original input to test the prediction. Restore the original answer. Would the 4/4 renderer now be able to play it exactly?
+
+## Exercise 3. Listen and check scope
+
+Listen to the three files under `listen/` in a shuffled order. Write down which version you prefer for your own singing. Then score each one against the singer's request on page 1. Compare your answer with the five checks printed by `lesson8_edit.py`. Describe a case in which your preference and the contract disagree.
+
+## Exercise 4. Write your own timing function
+
+Open `practice.py` in the ZIP root. Fill in `bar_evidence`. It takes a list of monophonic events in the dataset convention and returns four totals of sounding ticks, one per bar. A held note can contribute to two totals. It must still be one event. Run `python practice.py` from the root. The starter intentionally stops at the missing function. It is separate from the 50 reference tests.
+
+**Bring back** the completed function, an extra boundary case, your worksheet and a short explanation of the metric you would protect before accepting a new model. You do not need to download a model or run a training job.
+
+\newpage
+
+# Answer key and next implementation
+
+## 1. Failure signatures
+
+| Probe | Original symptom | Guard in the reference version |
+|:-------------------|:------------------------------------|:--------------------------------------|
+| 3/4 input | File accepted by a fixed 4/4 reader | Reject an explicit unsupported time signature. |
+| Unreleased final note | Last note disappears after a valid one | Check the active notes at each track end. |
+| `piano` is an array | TypeError escapes the plan API | Require a string before dictionary lookup. |
+| Piano only | An unwanted cello sounds | Require every excluded part to rest. |
+| Program changed | A new timbre passes the note comparison | Check the channel and initial program before notes. |
+| Meter changed | Wrong bar lines pass the event comparison | Require one 4/4 signature at conductor tick zero. |
+
+## 2. The missing tick
+
+The second chord ends at 6,720. The next starts at 6,721. The gap is [6720, 6721), even though the last endpoint remains 7,680. The checker reports `chords[2] expected start 6720, got 6721`. After restoring the answer, the interval check passes. The old renderer still has a mid-bar change, unfamiliar symbols and cross-bar singing to handle.
+
+## 3. Local editing
+
+A fails the silence condition. B clears the gap but changes the earlier piano gesture. C passes the full S01 request. Moving one release a tick late fails silence. Deleting a cello note fails the lock. These two deliberate faults are detected correctly, so all five experimental outcomes agree with their expectations. A preference for B is reasonable if the singer permits a new figure.
+
+## 4. Timing and independent work
+
+For [4800, 6720), the expected totals are `[0, 0, 960, 960]`. Calculate each intersection using the expression on page 12. Sum the intersections for each bar. Compare the total against the sum of input durations and check that the original events did not change. The complete implementation is in `answers/practice.py`. A useful new case is a note ending exactly on a bar line at a different meter.
+
+For the next change, connect those overlap counts to harmony scoring without splitting the guide. Show that a note held across a bar line still produces a single attack after export. This requires an explicit change to the current request restriction as well as to the scoring function.
+
+## Evidence and further reading
+
+The lab uses the supplied Lesson 7 example, the reviewed Python files, the [Public Domain Song Anthology](https://doi.org/10.18130/V3/C4RD06) and [OpenScore Lieder](https://fourscoreandmore.org/openscore/). The saved CPU study is in `evidence/`. Read the [Mido timing guide](https://mido.readthedocs.io/en/stable/files/midi.html), [pytest expected failures](https://docs.pytest.org/en/stable/how-to/skipping.html), [grouped evaluation](https://scikit-learn.org/stable/modules/cross_validation.html#cross-validation-iterators-for-grouped-data) and [LoRA overview](https://huggingface.co/docs/peft/en/developer_guides/lora) as needed.

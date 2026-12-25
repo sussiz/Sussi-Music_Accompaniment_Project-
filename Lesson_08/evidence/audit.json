@@ -1,0 +1,158 @@
+{
+  "openscore_train": {
+    "meter": {
+      "12/8": 49,
+      "2/2": 341,
+      "2/4": 1359,
+      "3/2": 41,
+      "3/4": 1260,
+      "3/8": 287,
+      "4/4": 1698,
+      "6/4": 79,
+      "6/8": 996,
+      "9/8": 64
+    },
+    "piano_in_voice_gaps": {
+      "exact_480_4/4": {
+        "held_only": 22,
+        "n_gaps": 566,
+        "n_scores": 154,
+        "new_onset": 529,
+        "no_overlap": 15
+      },
+      "exact_480_4/4_beat4": {
+        "held_only": 6,
+        "n_gaps": 89,
+        "n_scores": 50,
+        "new_onset": 75,
+        "no_overlap": 8
+      },
+      "exact_480_any_meter": {
+        "held_only": 57,
+        "n_gaps": 1361,
+        "n_scores": 430,
+        "new_onset": 1232,
+        "no_overlap": 72
+      },
+      "first_480_of_gap_ge_480": {
+        "held_only": 106,
+        "n_gaps": 2507,
+        "n_scores": 566,
+        "new_onset": 2286,
+        "no_overlap": 115
+      },
+      "internal_gaps_all": {
+        "held_only": 463,
+        "n_gaps": 5318,
+        "n_scores": 705,
+        "new_onset": 4459,
+        "no_overlap": 396
+      }
+    },
+    "restrictions": {
+      "4/4_no_cross_or_empty": 1562,
+      "cross_bar": 682
+    },
+    "scores": 786,
+    "windows": 6174
+  },
+  "pdsa_root": {
+    "ceiling_correct_ticks": 983040,
+    "exact_transposed_cross_split_signatures": 0,
+    "grid_ticks": 240,
+    "metrics": {
+      "constant": {
+        "boundary_f1_pct": 0.0,
+        "changes": {
+          "predicted": 0,
+          "reference": 477,
+          "tp": 0
+        },
+        "correct_ticks": 137520,
+        "mean_score_pct": 15.83,
+        "tick_pct": 13.99
+      },
+      "learned_emission": {
+        "boundary_f1_pct": 45.99,
+        "changes": {
+          "predicted": 1319,
+          "reference": 477,
+          "tp": 413
+        },
+        "correct_ticks": 256080,
+        "mean_score_pct": 27.49,
+        "tick_pct": 26.05
+      },
+      "learned_sequence": {
+        "boundary_f1_pct": 54.69,
+        "changes": {
+          "predicted": 291,
+          "reference": 477,
+          "tp": 210
+        },
+        "correct_ticks": 530160,
+        "mean_score_pct": 58.03,
+        "tick_pct": 53.93
+      },
+      "learned_smooth": {
+        "boundary_f1_pct": 48.89,
+        "changes": {
+          "predicted": 779,
+          "reference": 477,
+          "tp": 307
+        },
+        "correct_ticks": 363840,
+        "mean_score_pct": 40.36,
+        "tick_pct": 37.01
+      },
+      "triad_per_bar": {
+        "boundary_f1_pct": 55.9,
+        "changes": {
+          "predicted": 303,
+          "reference": 477,
+          "tp": 218
+        },
+        "correct_ticks": 338400,
+        "mean_score_pct": 37.22,
+        "tick_pct": 34.42
+      },
+      "triad_per_grid": {
+        "boundary_f1_pct": 46.22,
+        "changes": {
+          "predicted": 1124,
+          "reference": 477,
+          "tp": 370
+        },
+        "correct_ticks": 228480,
+        "mean_score_pct": 24.13,
+        "tick_pct": 23.24
+      },
+      "triad_smooth": {
+        "boundary_f1_pct": 42.62,
+        "changes": {
+          "predicted": 424,
+          "reference": 477,
+          "tp": 192
+        },
+        "correct_ticks": 319920,
+        "mean_score_pct": 35.9,
+        "tick_pct": 32.54
+      }
+    },
+    "off_grid_changes": 1,
+    "sequence_vs_bar_by_score": {
+      "loss": 4,
+      "tie": 0,
+      "win": 30
+    },
+    "train": [
+      1224,
+      273
+    ],
+    "validation": [
+      145,
+      34
+    ],
+    "validation_ticks": 983040
+  }
+}
