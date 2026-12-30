@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+
+# Datasets stay out of git. Rebuild them with song_data/ (see its README).
+/data/

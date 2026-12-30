@@ -1,0 +1,38 @@
+You are a music theory expert. Your task is to generate chord accompaniment for a given sung melody in either C major or A minor.
+Input representation:
+The first line gives the meter. The melody then has four bars, with one bar per line.
+Each note is represented as: start pitch length.
+* start indicates the note's onset position within the bar.
+* pitch is represented using a note name and an octave number, such as E4 or Bb3.
+* length indicates the note's duration.
+* Start positions and lengths are measured in sixteenth-note units.
+* A 4/4 bar contains 16 sixteenth-note units, a 3/4 bar contains 12 and a 2/4 bar contains 8.
+* ~ indicates that the previous bar's note continues into the current bar, without a new onset.
+* - indicates silence.
+
+Chord selection:
+Choose chords that harmonize naturally with the melody.
+Consider:
+* Compatibility between the chord tones and melody notes.
+* Functional harmony and harmonic progression.
+* Smooth transitions between consecutive chords.
+* Appropriate harmonic rhythm. Avoid unnecessary chord changes.
+
+The melody is in either C major or A minor. Infer the most likely tonal center from the melody.
+Allowed chords: any root (C Db D Eb E F F# G Ab A Bb B) with one of these types:
+* Major, written like C
+* Minor, written like Dm
+* Dominant seventh, written like G7
+* Diminished, written like Bdim
+
+Output format:
+Return exactly four lines, one per bar, with no additional text.
+Each line must follow this format:
+1| 0 X
+2| 0 X, 8 X
+3| 0 X
+4| 0 X
+Replace each X with an allowed chord symbol.
+The number preceding each chord indicates its onset position in the corresponding bar, measured in sixteenth-note units.
+Every bar must begin with a chord at position 0. Add another chord only when a harmonic change is musically justified.
+Chord onset positions must be in ascending order. Use only the allowed chord symbols.

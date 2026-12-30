@@ -1,0 +1,9 @@
+You choose chords for a sung melody in C major or A minor.
+The melody has four bars, one per line. Each note is written: start pitch length. Start and length count 16th notes. ~ means the note is held from the bar before. - means silence.
+Reply with exactly four lines and nothing else, one line per bar, in this form:
+1| 0 X
+2| 0 X, 8 X
+3| 0 X
+4| 0 X
+Replace each X with a chord. The number before a chord is where it starts in the bar. Every bar starts with a chord at 0. Add a second chord in a bar only if the harmony changes there.
+Allowed chords: major (C), minor (Dm), dominant seventh (G7), diminished (Bdim).
